@@ -69,6 +69,22 @@ namespace musica
         SolverResultStats* solver_stats,
         Error* error);
 
+    /// @brief Solve the system, and return the state of the solver as a number
+    /// @details Unlike MicmSolve, this function allocates nothing for the caller to free and
+    ///          fills no struct, so it can be called from code that only has numbers and
+    ///          addresses, such as code compiled just in time.
+    /// @param micm Pointer to MICM object
+    /// @param state Pointer to state object
+    /// @param time_step Time [s] to advance the state by
+    /// @param concentrations If not null, set to the address of the ordered concentrations of
+    ///                       the state after the solve. A solve can move them, so an address
+    ///                       from before the solve (as from GetOrderedConcentrationsPointer)
+    ///                       may no longer hold the concentrations. [output]
+    /// @return The micm::SolverState of the solve as an integer, or MUSICA_MICM_SOLVE_STATUS_ERROR
+    ///         if the solve could not be run. A successful solve returns
+    ///         MUSICA_MICM_SOLVE_STATUS_CONVERGED.
+    int MicmSolveStatus(MICM* micm, musica::State* state, double time_step, double** concentrations);
+
     /// @brief Get the MICM version
     /// @param micm_version MICM version [output]
     void MicmVersion(String* micm_version);

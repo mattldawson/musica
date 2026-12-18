@@ -3,7 +3,7 @@ from .state import State
 from .solver_result import SolverState, SolverStats, SolverResult
 from .solver import SolverType
 from .solver_parameters import RosenbrockSolverParameters, BackwardEulerSolverParameters
-from .micm import MICM
+from .micm import MICM, solve_status_function
 from .conditions import Conditions
 from .. import backend
 

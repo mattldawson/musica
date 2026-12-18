@@ -11,6 +11,7 @@
 
 #include <micm/version.hpp>
 
+#include <cstdint>
 #include <iostream>
 
 namespace py = pybind11;
@@ -18,7 +19,11 @@ using namespace mechanism_configuration;
 
 void bind_micm(py::module_& micm)
 {
-  py::class_<musica::MICM, std::shared_ptr<musica::MICM>>(micm, "MICM");
+  py::class_<musica::MICM, std::shared_ptr<musica::MICM>>(micm, "MICM")
+      .def_property_readonly(
+          "address",
+          [](musica::MICM& solver) { return reinterpret_cast<std::uintptr_t>(&solver); },
+          "address of the solver, for functions of the MUSICA C API");
 
   // Expose SolverState enum
   py::enum_<micm::SolverState>(micm, "_SolverState")
@@ -189,6 +194,11 @@ void bind_micm(py::module_& micm)
       "_micm_solve",
       [](musica::MICM* micm, musica::State* state, double time_step) { return micm->Solve(state, time_step); },
       "Solve the chemistry system");
+
+  micm.def(
+      "_solve_status_address",
+      []() { return reinterpret_cast<std::uintptr_t>(&musica::MicmSolveStatus); },
+      "Address of the MicmSolveStatus function of the MUSICA C API");
 
   micm.def(
       "_species_ordering",

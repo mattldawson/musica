@@ -3,6 +3,8 @@
 
 from typing import Optional, Dict, List, Union, Any
 
+import numpy as np
+
 from ..constants import GAS_CONSTANT
 from .. import backend
 from .utils import is_scalar_number, species_ordering, user_defined_rate_parameters_ordering
@@ -201,6 +203,75 @@ class State:
             conditions["pressure"].append(self.__state.conditions[i_cell].pressure)
             conditions["air_density"].append(self.__state.conditions[i_cell].air_density)
         return conditions
+
+    def get_concentrations_view(self) -> np.ndarray:
+        """
+        Get a view of the concentrations of the species in the state, without copying them.
+        Setting a value of the view sets it in the state.
+
+        A solve can move the concentrations of a state in memory. A view from before a
+        solve may then no longer hold the concentrations, so get the view again after
+        each solve.
+
+        Returns
+        -------
+        np.ndarray
+            Array of the concentrations in the order the solver holds them, with the shape
+            (number of blocks, number of species, vector size). The vector size is 1 for
+            a standard-ordered solver. The concentration of the species with index
+            ``i_species`` in the species ordering, in grid cell ``i_cell``, is at
+            ``[i_cell // vector_size, i_species, i_cell % vector_size]``. The last block
+            can have more cells than the state has grid cells.
+        """
+        return self.__in_blocks(self.__state.concentrations_array(), len(self.__species_ordering))
+
+    def get_user_defined_rate_parameters_view(self) -> np.ndarray:
+        """
+        Get a view of the user-defined rate parameters in the state, without copying them.
+        Setting a value of the view sets it in the state.
+
+        Returns
+        -------
+        np.ndarray
+            Array of the user-defined rate parameters in the order the solver holds them,
+            with the shape (number of blocks, number of parameters, vector size). The
+            vector size is 1 for a standard-ordered solver. The parameter with index
+            ``i_param`` in the user-defined rate parameters ordering, in grid cell
+            ``i_cell``, is at ``[i_cell // vector_size, i_param, i_cell % vector_size]``.
+        """
+        return self.__in_blocks(
+            self.__state.user_defined_rate_parameters_array(), len(self.__user_defined_rate_parameters_ordering)
+        )
+
+    def get_conditions_view(self) -> np.ndarray:
+        """
+        Get a view of the conditions of the state, without copying them. Setting a value
+        of the view sets it in the state.
+
+        Returns
+        -------
+        np.ndarray
+            Structured array with one element for each grid cell, and the fields
+            ``temperature`` [K], ``pressure`` [Pa] and ``air_density`` [mol m-3].
+        """
+        return self.__state.conditions_array()
+
+    @property
+    def address(self) -> int:
+        """
+        The address of the state, for functions of the MUSICA C API such as the one that
+        :func:`musica.micm.solve_status_function` returns. It is valid for as long as
+        the state exists.
+        """
+        return self.__state.address
+
+    def __in_blocks(self, values: np.ndarray, number_of_variables: int) -> np.ndarray:
+        """Shape a view of the native list of a state variable as the solver holds it."""
+        number_of_blocks = -(-self.__number_of_grid_cells // self.__vector_size)
+        shape = (number_of_blocks, number_of_variables, self.__vector_size)
+        if values.size != number_of_blocks * number_of_variables * self.__vector_size:
+            raise RuntimeError(f"The state holds {values.size} values, which cannot be viewed with the shape {shape}.")
+        return values.reshape(shape)
 
     def get_species_ordering(self) -> Dict[str, int]:
         """

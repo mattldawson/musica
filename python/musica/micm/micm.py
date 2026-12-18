@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from __future__ import annotations
+import ctypes
+import functools
 from typing import Union, Any, List, TYPE_CHECKING, Optional
 from os import PathLike
 
@@ -35,6 +37,40 @@ else:
     SolverResultType = SolverResult
 
 FilePath = Union[str, "PathLike[str]"]
+
+
+@functools.cache
+def solve_status_function() -> Any:
+    """
+    Get the function of the MUSICA C API that solves a state and returns the state of
+    the solver as a number.
+
+    The function takes and returns only numbers, so it can be called from code that is
+    compiled just in time, for example with Numba or CFFI, where :meth:`MICM.solve`
+    cannot be called. Python code can call it too.
+
+    Returns
+    -------
+    ctypes function
+        ``status = function(solver_address, state_address, time_step, concentrations_slot)``
+
+        - ``solver_address``: :attr:`MICM.address` of the solver.
+        - ``state_address``: :attr:`State.address` of a state of that solver.
+        - ``time_step``: time step in seconds.
+        - ``concentrations_slot``: 0, or the address of a location in memory with the
+          size of an address (8 bytes on 64-bit platforms), which the function sets to
+          the address of the concentrations of the state after the solve. A solve can
+          move the concentrations in memory.
+        - ``status``: the value of the :class:`SolverState` of the solve, which is
+          ``int(SolverState.Converged)`` for a successful solve, or -1 if the solve
+          could not be run.
+
+        The function does not check its arguments. The solver and the state must exist
+        for as long as it is called with their addresses.
+    """
+    address_type = ctypes.c_ssize_t
+    prototype = ctypes.CFUNCTYPE(ctypes.c_int, address_type, address_type, ctypes.c_double, address_type)
+    return prototype(_backend._micm._solve_status_address())
 
 
 class MICM:
@@ -123,6 +159,15 @@ class MICM:
             The type of solver used.
         """
         return self.__solver_type
+
+    @property
+    def address(self) -> int:
+        """
+        The address of the solver, for functions of the MUSICA C API such as the one that
+        :func:`solve_status_function` returns. It is valid for as long as the solver
+        exists.
+        """
+        return self.__solver.address
 
     def create_state(self, number_of_grid_cells: int = 1) -> State:
         """

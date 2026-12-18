@@ -75,6 +75,26 @@ namespace musica
         error);
   }
 
+  int MicmSolveStatus(MICM* micm, musica::State* state, double time_step, double** concentrations)
+  {
+    static_assert(
+        static_cast<int>(micm::SolverState::Converged) == MUSICA_MICM_SOLVE_STATUS_CONVERGED,
+        "MUSICA_MICM_SOLVE_STATUS_CONVERGED must be the value of micm::SolverState::Converged");
+    if (micm == nullptr || state == nullptr)
+      return MUSICA_MICM_SOLVE_STATUS_ERROR;
+    try
+    {
+      micm::SolverResult const result = micm->Solve(state, time_step);
+      if (concentrations != nullptr)
+        *concentrations = state->GetOrderedConcentrations().data();
+      return static_cast<int>(result.state_);
+    }
+    catch (...)
+    {
+      return MUSICA_MICM_SOLVE_STATUS_ERROR;
+    }
+  }
+
   void MicmVersion(String* micm_version)
   {
     CreateString(micm::GetMicmVersion(), micm_version);

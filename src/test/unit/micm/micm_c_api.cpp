@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include <iostream>
+#include <limits>
 #include <stdlib.h>
 
 using namespace musica;
@@ -298,6 +299,69 @@ void TestSingleGridCell(MICM* micm, musica::State* state)
   std::cout << "Final time: " << solver_stats.final_time_ << std::endl;
 
   DeleteString(&solver_state);
+  DeleteError(&error);
+}
+
+// Test case for solving with the function that returns the state of the solver as a number
+TEST_F(MicmCApiTestFixture, SolveStatus)
+{
+  double const time_step = 200.0;
+  Error error;
+  musica::State* expected_state = CreateMicmState(micm, num_grid_cells, &error);
+  ASSERT_TRUE(IsSuccess(error));
+
+  // Both states start from the same values
+  for (musica::State* each : { state, expected_state })
+  {
+    std::vector<micm::Conditions> conditions(1);
+    conditions[0].temperature_ = 272.5;
+    conditions[0].pressure_ = 101253.4;
+    conditions[0].air_density_ = 44.7;
+    each->SetConditions(conditions);
+    for (auto& concentration : each->GetOrderedConcentrations())
+      concentration = 1.0e-6;
+    for (auto& rate_parameter : each->GetOrderedRateParameters())
+      rate_parameter = 1.0e-8;
+  }
+
+  for (int step = 0; step < 3; ++step)
+  {
+    String solver_state;
+    SolverResultStats solver_stats;
+    MicmSolve(micm, expected_state, time_step, &solver_state, &solver_stats, &error);
+    ASSERT_TRUE(IsSuccess(error));
+    ASSERT_STREQ(solver_state.value_, "Converged");
+    DeleteString(&solver_state);
+
+    double* concentrations = nullptr;
+    ASSERT_EQ(MicmSolveStatus(micm, state, time_step, &concentrations), MUSICA_MICM_SOLVE_STATUS_CONVERGED);
+
+    // The address is where the concentrations are after the solve
+    size_t array_size = 0;
+    ASSERT_EQ(concentrations, GetOrderedConcentrationsPointer(state, &array_size, &error));
+    ASSERT_TRUE(IsSuccess(error));
+    const std::vector<double>& expected = expected_state->GetOrderedConcentrations();
+    ASSERT_EQ(array_size, expected.size());
+    for (std::size_t i = 0; i < array_size; ++i)
+      ASSERT_EQ(concentrations[i], expected[i]);
+  }
+  ASSERT_NE(state->GetOrderedConcentrations()[0], 1.0e-6);
+
+  // The address of the concentrations is optional
+  ASSERT_EQ(MicmSolveStatus(micm, state, time_step, nullptr), MUSICA_MICM_SOLVE_STATUS_CONVERGED);
+
+  // A solve that cannot be run is reported, and not raised
+  ASSERT_EQ(MicmSolveStatus(nullptr, state, time_step, nullptr), MUSICA_MICM_SOLVE_STATUS_ERROR);
+  ASSERT_EQ(MicmSolveStatus(micm, nullptr, time_step, nullptr), MUSICA_MICM_SOLVE_STATUS_ERROR);
+
+  // A solve that does not converge returns the state of the solver
+  state->GetOrderedConcentrations()[0] = std::numeric_limits<double>::quiet_NaN();
+  int const status = MicmSolveStatus(micm, state, time_step, nullptr);
+  ASSERT_NE(status, MUSICA_MICM_SOLVE_STATUS_CONVERGED);
+  ASSERT_NE(status, MUSICA_MICM_SOLVE_STATUS_ERROR);
+
+  DeleteState(expected_state, &error);
+  ASSERT_TRUE(IsSuccess(error));
   DeleteError(&error);
 }
 

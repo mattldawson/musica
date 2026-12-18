@@ -1,8 +1,9 @@
 """Unit tests for the MICM class."""
 
 from __future__ import annotations
+import ctypes
 import pytest
-from musica.micm import MICM, State, SolverType, SolverResult, SolverState
+from musica.micm import MICM, State, SolverType, SolverResult, SolverState, solve_status_function
 from musica.micm import RosenbrockSolverParameters, BackwardEulerSolverParameters
 import musica.mechanism_configuration as mc
 from musica.utils import find_config_path
@@ -228,6 +229,79 @@ class TestMICMSolve:
         for _ in range(5):
             results = micm.solve(state, time_step=1.0)
             assert isinstance(results, SolverResult)
+
+
+class TestSolveStatusFunction:
+    """Test the function of the C API that compiled code can solve with."""
+
+    SOLVER_TYPES = [
+        SolverType.rosenbrock,
+        SolverType.rosenbrock_standard_order,
+        SolverType.backward_euler,
+        SolverType.backward_euler_standard_order,
+    ]
+
+    @staticmethod
+    def _start(micm: MICM, number_of_grid_cells: int) -> State:
+        state = micm.create_state(number_of_grid_cells=number_of_grid_cells)
+        state.set_conditions(
+            temperatures=[280.0 + cell for cell in range(number_of_grid_cells)],
+            pressures=[101325.0] * number_of_grid_cells,
+            air_densities=[1.2] * number_of_grid_cells,
+        )
+        state.set_concentrations(
+            {"A": [1.0 + cell for cell in range(number_of_grid_cells)], "B": [0.0] * number_of_grid_cells}
+        )
+        return state
+
+    @pytest.mark.parametrize("solver_type", SOLVER_TYPES)
+    def test_solves_like_the_solve_method(self, solver_type):
+        """Test that the function gives the results and the solver state of MICM.solve()."""
+        micm = MICM(mechanism=create_simple_mechanism(), solver_type=solver_type)
+        solve = solve_status_function()
+        expected = self._start(micm, 5)
+        state = self._start(micm, 5)
+        for _ in range(3):
+            assert micm.solve(expected, time_step=30.0).state == SolverState.Converged
+            assert solve(micm.address, state.address, 30.0, 0) == int(SolverState.Converged)
+            assert state.get_concentrations() == expected.get_concentrations()
+        assert state.get_concentrations()["B"][0] > 0.0
+
+    @pytest.mark.parametrize("solver_type", SOLVER_TYPES)
+    def test_reports_where_the_concentrations_are(self, solver_type):
+        """Test that the function gives the address of the concentrations after each solve."""
+        micm = MICM(mechanism=create_simple_mechanism(), solver_type=solver_type)
+        solve = solve_status_function()
+        state = self._start(micm, 5)
+        slot = ctypes.c_ssize_t(0)
+        for _ in range(3):
+            assert solve(micm.address, state.address, 30.0, ctypes.addressof(slot)) == int(SolverState.Converged)
+            assert slot.value == state.get_concentrations_view().__array_interface__["data"][0]
+
+    def test_reports_a_solve_that_does_not_converge(self):
+        """Test that the function returns the solver state of a solve that fails."""
+        micm = MICM(mechanism=create_simple_mechanism(), solver_type=SolverType.rosenbrock_standard_order)
+        solve = solve_status_function()
+        state = self._start(micm, 1)
+        state.set_concentrations({"A": float("nan")})
+        expected = micm.solve(state, time_step=30.0).state
+        assert expected != SolverState.Converged
+        assert solve(micm.address, state.address, 30.0, 0) == int(expected)
+
+    def test_reports_a_solve_that_cannot_be_run(self):
+        """Test that the function returns -1 without a solver or a state."""
+        micm = MICM(mechanism=create_simple_mechanism())
+        solve = solve_status_function()
+        state = self._start(micm, 1)
+        assert solve(0, state.address, 30.0, 0) == -1
+        assert solve(micm.address, 0, 30.0, 0) == -1
+
+    def test_is_the_same_function_every_time(self):
+        """Test that the function is made once, with the types of a C function."""
+        solve = solve_status_function()
+        assert solve_status_function() is solve
+        assert solve.restype is ctypes.c_int
+        assert len(solve.argtypes) == 4
 
 
 class TestMICMWithMechanism:

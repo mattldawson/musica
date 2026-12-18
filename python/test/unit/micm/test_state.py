@@ -1,9 +1,10 @@
 """Tests for the State class."""
 
 from __future__ import annotations
+import gc
 import pytest  # type: ignore # pylint: disable=import-error
 import numpy as np  # type: ignore # pylint: disable=import-error
-from musica.micm import MICM, State
+from musica.micm import MICM, SolverType, State
 import musica.mechanism_configuration as mc
 from musica.mechanism_configuration import Mechanism
 
@@ -487,6 +488,80 @@ def test_six_grid_cells_comprehensive():
         "USER.my user defined",
     ]
     assert sorted(param_ordering.keys()) == sorted(expected_param_names)
+
+
+@pytest.mark.parametrize("solver_type", [SolverType.rosenbrock, SolverType.rosenbrock_standard_order])
+def test_views_are_the_values_of_the_state(solver_type):
+    """Test that the views give and set the values of the state, without copying them."""
+    solver = MICM(mechanism=create_test_mechanism(), solver_type=solver_type)
+    number_of_grid_cells = 6
+    state = solver.create_state(number_of_grid_cells=number_of_grid_cells)
+    species = state.get_species_ordering()
+    parameters = state.get_user_defined_rate_parameters_ordering()
+
+    concentrations = state.get_concentrations_view()
+    rate_parameters = state.get_user_defined_rate_parameters_view()
+    vector_size = concentrations.shape[2]
+    assert vector_size == (1 if solver_type == SolverType.rosenbrock_standard_order else 4)
+    number_of_blocks = -(-number_of_grid_cells // vector_size)
+    assert concentrations.shape == (number_of_blocks, len(species), vector_size)
+    assert rate_parameters.shape == (number_of_blocks, len(parameters), vector_size)
+    assert not concentrations.flags.owndata and not rate_parameters.flags.owndata
+
+    # What is set in the state is in the views.
+    state.set_concentrations(
+        {name: [10.0 * (index + 1) + cell for cell in range(6)] for name, index in species.items()}
+    )
+    state.set_user_defined_rate_parameters(
+        {name: [0.1 * (index + 1) + cell for cell in range(6)] for name, index in parameters.items()}
+    )
+    for cell in range(number_of_grid_cells):
+        block, row = divmod(cell, vector_size)
+        for index in species.values():
+            assert concentrations[block, index, row] == 10.0 * (index + 1) + cell
+        for index in parameters.values():
+            assert rate_parameters[block, index, row] == 0.1 * (index + 1) + cell
+
+    # What is set in the views is in the state.
+    concentrations[5 // vector_size, species["B"], 5 % vector_size] = 42.0
+    rate_parameters[2 // vector_size, parameters["USER.my user defined"], 2 % vector_size] = 0.25
+    assert state.get_concentrations()["B"][5] == 42.0
+    assert state.get_concentrations()["B"][4] == 10.0 * (species["B"] + 1) + 4
+    assert state.get_user_defined_rate_parameters()["USER.my user defined"][2] == 0.25
+
+    conditions = state.get_conditions_view()
+    assert conditions.shape == (number_of_grid_cells,)
+    assert conditions.dtype.names == ("temperature", "pressure", "air_density")
+    state.set_conditions(
+        temperatures=[270.0 + cell for cell in range(6)], pressures=[9.0e4] * 6, air_densities=[40.0] * 6
+    )
+    np.testing.assert_array_equal(conditions["temperature"], 270.0 + np.arange(6))
+    conditions["pressure"][3] = 8.0e4
+    conditions["air_density"] = 35.0
+    assert state.get_conditions()["pressure"] == [9.0e4, 9.0e4, 9.0e4, 8.0e4, 9.0e4, 9.0e4]
+    assert state.get_conditions()["air_density"] == [35.0] * 6
+
+
+def test_view_keeps_its_state():
+    """Test that a view can be used after every other reference to its state is gone."""
+    solver = MICM(mechanism=create_test_mechanism())
+    concentrations = solver.create_state(number_of_grid_cells=3).get_concentrations_view()
+    conditions = solver.create_state(number_of_grid_cells=3).get_conditions_view()
+    gc.collect()
+    concentrations[...] = 1.5
+    conditions["temperature"] = 280.0
+    assert (concentrations == 1.5).all()
+    assert (conditions["temperature"] == 280.0).all()
+
+
+def test_states_have_different_addresses():
+    """Test that each state has an address of its own."""
+    solver = MICM(mechanism=create_test_mechanism())
+    first = solver.create_state()
+    second = solver.create_state()
+    assert first.address > 0 and second.address > 0
+    assert first.address != second.address
+    assert first.address == first.address
 
 
 if __name__ == "__main__":
